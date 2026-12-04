@@ -15,6 +15,20 @@
   let errorText = '';
   const inflight = new Set();
 
+  // 확장 프로그램을 새로고침(업데이트)하면, 이미 열려 있던 탭의 이 스크립트는 확장 프로그램과 연결이 끊긴다.
+  // 그 상태에서 chrome.storage 등을 부르면 "Extension context invalidated" 오류가 난다 (실제로 겪음).
+  // → 연결이 끊긴 걸 알아채면 감시를 멈추고, 패널에 탭 새로고침 안내를 띄운다.
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  let stopped = false;
+  function stopForUpdate() {
+    if (stopped) return;
+    stopped = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    clearTimeout(renderTimer);
+    post({ type: 'stale' });
+  }
+
   // ---------- 저장소 ----------
   // room:<id> = { turns: { [userKey]: { order, active, slides: { [slideNo]: { changes, at } } } } }
   const roomKey = () => `room:${roomId}`;
@@ -72,6 +86,7 @@
   }
 
   async function analyze(turn, { force = false } = {}) {
+    if (!alive()) return stopForUpdate();
     if (!roomId || !ready(turn)) return;
     const id = sceneId(turn);
     if (inflight.has(id)) return;
@@ -113,6 +128,7 @@
 
   // ---------- 화면 변화 감지 ----------
   function tick() {
+    if (!alive()) return stopForUpdate();
     const now = ZetaReader.read();
     const t = now.turn;
     const p = prev?.turn;
@@ -132,7 +148,9 @@
   function render() {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(async () => {
-      const room = roomId ? await loadRoom() : { turns: {} };
+      if (!alive()) return stopForUpdate();
+      let room;
+      try { room = roomId ? await loadRoom() : { turns: {} }; } catch { return stopForUpdate(); }
       const turn = prev?.turn;
       const board = new Map(); // 이름 → { total, last }
 
@@ -175,6 +193,7 @@
 
   addEventListener('message', (e) => {
     if (e.origin !== TOP_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
+    if (!alive()) return stopForUpdate();
     const msg = e.data.__zetaAffinity;
     if (msg.type === 'room') {
       plotId = msg.plotId || null;
@@ -187,8 +206,8 @@
   });
 
   let timer = 0;
-  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 150); })
-    .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
+  const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 150); });
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
       attributeFilter: ['class', 'disabled', 'data-streaming-reply'] });
 
   post({ type: 'hello' }); // 바깥 페이지에 방 ID를 요청

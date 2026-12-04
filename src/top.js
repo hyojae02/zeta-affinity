@@ -42,8 +42,23 @@
     sendRoom();
   }
 
+  // 확장 프로그램이 업데이트돼 연결이 끊긴 경우 (frame.js 의 설명 참고)
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  let loop = 0;
+  function showStale() {
+    clearInterval(loop);
+    $('plot').replaceChildren('확장 프로그램이 업데이트됐어요. 이 탭을 새로고침해 주세요.');
+    $('board').replaceChildren();
+    $('err').replaceChildren();
+    $('scene').textContent = '';
+    $('st').className = 'st error';
+    $('st').textContent = '새로고침 필요';
+    for (const id of ['again', 'reset', 'opts']) $(id).disabled = true;
+  }
+
   let searchTries = 0;
   async function findPlot() {
+    if (!alive()) return showStale();
     const roomId = roomIdFromUrl();
     if (!roomId || !(plot.status === 'idle' || plot.status === 'searching')) return;
     const saved = (await chrome.storage.local.get(`roomPlot:${roomId}`))[`roomPlot:${roomId}`];
@@ -205,6 +220,7 @@
   addEventListener('message', (e) => {
     if (e.origin !== FRAME_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
     const msg = e.data.__zetaAffinity;
+    if (msg.type === 'stale' || !alive()) return showStale();
     if (msg.type === 'hello') sendRoom();
     if (msg.type === 'render') {
       if (!msg.model.roomKnown) sendRoom(); // 프레임이 방 ID를 아직 못 받았으면 다시 보낸다
@@ -218,7 +234,7 @@
 
   // 제타는 페이지 이동 시 새로고침하지 않으므로(Next.js) 주소 변화를 따라간다
   let lastPath = '';
-  setInterval(() => {
+  loop = setInterval(() => {
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       plot = { status: 'idle' };
