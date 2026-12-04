@@ -1,0 +1,184 @@
+// 프레임(frame.pingpong.ai) 안에서 도는 본체.
+// 1) 화면 변화를 감시하다가 답변이 "끝난 순간"에만 분석을 요청한다 (생성 중에는 문장이 잘려 있음)
+// 2) 분석 결과를 "유저 메시지 키 + 슬라이드 번호" 단위로 저장한다
+// 3) 호감도 합계는 각 유저 메시지에서 "지금 보이는 슬라이드"의 결과만 더한다
+//    → "다시 생성"으로 답변이 바뀌어도 이전 답변의 점수가 두 번 쌓이지 않는다
+// 4) 계산한 화면 데이터를 바깥 페이지(top.js)로 보내 패널을 그리게 한다
+(() => {
+  if (window.top === window) return;
+  const TOP_ORIGIN = 'https://zeta-ai.io';
+
+  let roomId = null;      // 바깥 페이지 주소(/rooms/<id>)에서 받아온다
+  let prev = null;        // 직전 화면 상태
+  let status = 'idle';    // idle | busy | analyzing | error
+  let errorText = '';
+  const inflight = new Set();
+
+  // ---------- 저장소 ----------
+  // room:<id> = { turns: { [userKey]: { order, active, slides: { [slideNo]: { changes, at } } } } }
+  const roomKey = () => `room:${roomId}`;
+  const loadRoom = async () => (await chrome.storage.local.get(roomKey()))[roomKey()] || { turns: {} };
+  const saveRoom = (room) => chrome.storage.local.set({ [roomKey()]: room });
+
+  // ---------- 검증 ----------
+  // 근거 문장이 실제 장면에 있는지 확인한다. 공백·따옴표·말줄임 차이는 무시한다.
+  const norm = (s) => (s || '').replace(/[\s"'“”‘’.…,!?~*]/g, '');
+  const sceneText = (blocks) => norm(blocks.map((b) => [b.name, ...b.acts, b.speech].join(' ')).join(' '));
+
+  const validate = (changes, blocks, roster, userName) => {
+    const text = sceneText(blocks);
+    return changes
+      .filter((c) => c && c.name && c.name !== userName)
+      .map((c) => {
+        const delta = Math.max(-2, Math.min(2, Math.round(Number(c.delta) || 0)));
+        const ev = (c.evidence || '').trim();
+        const evidenceFound = ev.length > 0 && text.includes(norm(ev));
+        const knownName = roster.includes(c.name);
+        return {
+          name: c.name, delta, evidence: ev, reason: (c.reason || '').trim(),
+          // 근거를 원문에서 찾지 못했거나 모르는 이름이면 표시만 하고 합계에는 넣지 않는다
+          verified: evidenceFound && knownName,
+          problem: !evidenceFound ? '근거 문장을 장면에서 찾지 못함' : !knownName ? '장면에 없는 이름' : '',
+        };
+      })
+      .filter((c) => c.delta !== 0 || !c.verified);
+  };
+
+  // 이 방에서 지금까지 말한 캐릭터 이름 + 이번 장면 화자
+  const rosterOf = (room, blocks) => {
+    const names = new Set(blocks.filter((b) => b.type === 'char').map((b) => b.name));
+    for (const t of Object.values(room.turns)) for (const s of Object.values(t.slides)) for (const n of s.speakers || []) names.add(n);
+    return [...names];
+  };
+
+  // ---------- 분석 ----------
+  const sceneId = (turn) => `${turn.user.key}#${turn.slideNo}`;
+  const ready = (turn) => turn && turn.user && turn.user.key.startsWith('message-') && turn.slideNo > 0 && turn.blocks.length > 0;
+
+  async function setActive(turn) {
+    const room = await loadRoom();
+    const t = room.turns[turn.user.key] || (room.turns[turn.user.key] = { order: turn.order, active: turn.slideNo, slides: {} });
+    t.active = turn.slideNo;
+    t.order = turn.order;
+    await saveRoom(room);
+    return room;
+  }
+
+  async function analyze(turn, { force = false } = {}) {
+    if (!roomId || !ready(turn)) return;
+    const id = sceneId(turn);
+    if (inflight.has(id)) return;
+
+    const room = await setActive(turn);
+    if (!force && room.turns[turn.user.key].slides[turn.slideNo]) { render(); return; } // 이미 분석한 장면
+
+    inflight.add(id);
+    status = 'analyzing';
+    render();
+    const roster = rosterOf(room, turn.blocks);
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'analyze',
+        scene: { userName: turn.user.name, userText: turn.user.text, blocks: turn.blocks, roster },
+      });
+      if (!res || !res.ok) throw new Error(res?.error || '응답 없음');
+      const fresh = await loadRoom();
+      const t = fresh.turns[turn.user.key] || (fresh.turns[turn.user.key] = { order: turn.order, active: turn.slideNo, slides: {} });
+      t.slides[turn.slideNo] = {
+        changes: validate(res.changes, turn.blocks, roster, turn.user.name),
+        speakers: turn.blocks.filter((b) => b.type === 'char').map((b) => b.name),
+        at: Date.now(),
+      };
+      await saveRoom(fresh);
+      status = 'idle';
+      errorText = '';
+    } catch (e) {
+      status = 'error';
+      errorText = e.message === 'NO_KEY' ? 'API 키가 없습니다. 설정에서 Gemini API 키를 넣어 주세요.' : `분석 실패: ${e.message}`;
+    } finally {
+      inflight.delete(id);
+      render();
+    }
+  }
+
+  // ---------- 화면 변화 감지 ----------
+  function tick() {
+    const now = ZetaReader.read();
+    const t = now.turn;
+    const p = prev?.turn;
+
+    if (prev && prev.busy && !now.busy) {
+      analyze(t); // 답변 생성이 끝난 순간
+    } else if (!now.busy && p && t && p.user?.key === t.user?.key && p.slideNo !== t.slideNo) {
+      analyze(t); // 옆으로 넘겨서 다른 답변을 보게 된 순간 (이미 분석했으면 합계만 바뀜)
+    }
+    if (status !== 'analyzing' && status !== 'error') status = now.busy ? 'busy' : 'idle';
+    prev = now;
+    render();
+  }
+
+  // ---------- 패널용 데이터 ----------
+  let renderTimer = 0;
+  function render() {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(async () => {
+      const room = roomId ? await loadRoom() : { turns: {} };
+      const turn = prev?.turn;
+      const board = new Map(); // 이름 → { total, last }
+
+      // 유저 메시지 순서대로, 각 메시지에서 지금 선택된 슬라이드 결과만 더한다
+      const turns = Object.entries(room.turns).sort((a, b) => a[1].order - b[1].order);
+      for (const [, tr] of turns) {
+        for (const c of tr.slides[tr.active]?.changes || []) {
+          const row = board.get(c.name) || { name: c.name, total: 0 };
+          if (c.verified) row.total += c.delta;
+          board.set(c.name, row);
+        }
+      }
+      const current = turn?.user ? room.turns[turn.user.key]?.slides[turn.slideNo] : null;
+      for (const c of current?.changes || []) {
+        const row = board.get(c.name) || { name: c.name, total: 0 };
+        row.last = c;
+        board.set(c.name, row);
+      }
+
+      post({
+        type: 'render',
+        model: {
+          status, errorText,
+          roomKnown: !!roomId,
+          analyzed: !!current,
+          canAnalyze: ready(turn) && !(prev?.busy),
+          scene: turn ? {
+            slideNo: turn.slideNo, slideCount: turn.slideCount,
+            speakers: turn.blocks.filter((b) => b.type === 'char').map((b) => b.name),
+          } : null,
+          board: [...board.values()].sort((a, b) => (b.last ? 1 : 0) - (a.last ? 1 : 0) || b.total - a.total),
+        },
+      });
+    }, 100);
+  }
+
+  // ---------- 바깥 페이지와 연결 ----------
+  const post = (data) => window.parent.postMessage({ __zetaAffinity: data }, TOP_ORIGIN);
+
+  addEventListener('message', (e) => {
+    if (e.origin !== TOP_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
+    const msg = e.data.__zetaAffinity;
+    if (msg.type === 'room') {
+      if (roomId !== msg.roomId) { roomId = msg.roomId; prev = null; tick(); }
+    } else if (msg.type === 'analyze-now') {
+      analyze(ZetaReader.read().turn, { force: true });
+    } else if (msg.type === 'reset-room' && roomId) {
+      chrome.storage.local.remove(roomKey()).then(render);
+    }
+  });
+
+  let timer = 0;
+  new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(tick, 150); })
+    .observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
+      attributeFilter: ['class', 'disabled', 'data-streaming-reply'] });
+
+  post({ type: 'hello' }); // 바깥 페이지에 방 ID를 요청
+  tick();
+})();
