@@ -42,6 +42,20 @@ async function callGemini(prompt, schema) {
   throw new Error(lastError);
 }
 
+// 이 키로 쓸 수 있는 모델 중 generateContent 를 지원하는 것만 (설정 화면에서 고르게 하려고)
+async function listModels() {
+  const { apiKey } = await getSettings();
+  if (!apiKey) throw new Error('NO_KEY');
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+    headers: { 'x-goog-api-key': apiKey },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${res.status} ${data.error?.message || res.statusText}`);
+  return (data.models || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => m.name.replace(/^models\//, ''));
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'analyze') {
     callGemini(buildAffinityPrompt(msg.scene), AFFINITY_SCHEMA)
@@ -52,6 +66,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'test') {
     callGemini('다음 JSON만 출력: {"ok": true}', { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] })
       .then((r) => sendResponse({ ok: r.ok === true }))
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
+  if (msg.type === 'list-models') {
+    listModels()
+      .then((models) => sendResponse({ ok: true, models }))
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
