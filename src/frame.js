@@ -22,7 +22,9 @@
 
   // ---------- 검증 ----------
   // 근거 문장이 실제 장면에 있는지 확인한다. 공백·따옴표·말줄임 차이는 무시한다.
-  const norm = (s) => (s || '').replace(/[\s"'“”‘’.…,!?~*]/g, '');
+  // 프롬프트에 붙인 표시([캐릭터], (행동), "이름:")를 AI가 근거에 같이 복사하는 경우가 있어 지운다 (실제로 겪음)
+  const stripLabels = (s) => (s || '').replace(/\[(캐릭터|나레이션)\]|\((행동|대사)\)/g, ' ').replace(/^\s*[^\s:]{1,10}:\s*/, '');
+  const norm = (s) => stripLabels(s).replace(/[\s"'“”‘’.…,!?~*]/g, '');
   const sceneText = (blocks) => norm(blocks.map((b) => [b.name, ...b.acts, b.speech].join(' ')).join(' '));
 
   const validate = (changes, blocks, roster, userName) => {
@@ -31,7 +33,7 @@
       .filter((c) => c && c.name && c.name !== userName)
       .map((c) => {
         const delta = Math.max(-2, Math.min(2, Math.round(Number(c.delta) || 0)));
-        const ev = (c.evidence || '').trim();
+        const ev = stripLabels(c.evidence).replace(/\s+/g, ' ').trim();
         const evidenceFound = ev.length > 0 && text.includes(norm(ev));
         // 대사가 없고 나레이션에만 나온 인물도 있으므로, 장면 원문에 이름이 있으면 인정한다
         const knownName = roster.includes(c.name) || text.includes(norm(c.name));
