@@ -34,7 +34,8 @@ async function callGemini(prompt, schema) {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('');
-      return JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+      const parsed = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+      return { parsed, raw: text };
     }
     lastError = `${res.status} ${data.error?.message || res.statusText}`;
     if (res.status !== 400) break; // 키 오류(401/403), 한도 초과(429) 등은 형식을 바꿔도 소용없다
@@ -59,13 +60,18 @@ async function listModels() {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg.type === 'analyze') {
     callGemini(buildAffinityPrompt(msg.scene), AFFINITY_SCHEMA)
-      .then((result) => sendResponse({ ok: true, changes: result.changes || [] }))
+      .then(({ parsed, raw }) => {
+        // 스키마대로면 { changes: [...] } 이지만, 배열만 오는 경우도 받아 준다
+        const changes = Array.isArray(parsed) ? parsed : parsed.changes;
+        if (!Array.isArray(changes)) throw new Error(`응답 형식이 예상과 다름: ${raw.slice(0, 120)}`);
+        sendResponse({ ok: true, changes, raw });
+      })
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true; // 비동기 응답
   }
   if (msg.type === 'test') {
     callGemini('다음 JSON만 출력: {"ok": true}', { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] })
-      .then((r) => sendResponse({ ok: r.ok === true }))
+      .then(({ parsed }) => sendResponse({ ok: parsed.ok === true }))
       .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }

@@ -41,8 +41,8 @@
           verified: evidenceFound && knownName,
           problem: !evidenceFound ? '근거 문장을 장면에서 찾지 못함' : !knownName ? '장면에 없는 이름' : '',
         };
-      })
-      .filter((c) => c.delta !== 0 || !c.verified);
+      });
+    // delta 0 도 남긴다: "평가했지만 변화 없음"과 "평가하지 않음"을 구분해서 보여주기 위해
   };
 
   // 이 방에서 지금까지 말한 캐릭터 이름 + 이번 장면 화자
@@ -87,7 +87,8 @@
       const t = fresh.turns[turn.user.key] || (fresh.turns[turn.user.key] = { order: turn.order, active: turn.slideNo, slides: {} });
       t.slides[turn.slideNo] = {
         changes: validate(res.changes, turn.blocks, roster, turn.user.name),
-        speakers: turn.blocks.filter((b) => b.type === 'char').map((b) => b.name),
+        speakers: [...new Set(turn.blocks.filter((b) => b.type === 'char').map((b) => b.name))],
+        raw: (res.raw || '').slice(0, 3000), // 원인 확인용 Gemini 응답 원문
         at: Date.now(),
       };
       await saveRoom(fresh);
@@ -152,8 +153,9 @@
           canAnalyze: ready(turn) && !(prev?.busy),
           scene: turn ? {
             slideNo: turn.slideNo, slideCount: turn.slideCount,
-            speakers: turn.blocks.filter((b) => b.type === 'char').map((b) => b.name),
+            speakers: [...new Set(turn.blocks.filter((b) => b.type === 'char').map((b) => b.name))],
           } : null,
+          raw: current?.raw ?? null, // 화면에는 안 그림. 디버깅할 때만 확인
           board: [...board.values()].sort((a, b) => (b.last ? 1 : 0) - (a.last ? 1 : 0) || b.total - a.total),
         },
       });
