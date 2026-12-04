@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>제타 호감도 패널 설정</title>
+  <style>
+    body{font:14px/1.6 -apple-system,BlinkMacSystemFont,sans-serif;max-width:520px;margin:40px auto;padding:0 20px;color:#18181b}
+    label{display:block;margin-top:18px;font-weight:600}
+    input{width:100%;box-sizing:border-box;padding:8px 10px;margin-top:6px;border:1px solid #d4d4d8;border-radius:8px;font-size:14px}
+    .hint{color:#71717a;font-size:12px;margin-top:4px}
+    .btns{margin-top:20px;display:flex;gap:8px}
+    button{padding:8px 16px;border-radius:8px;border:1px solid #d4d4d8;background:#fff;cursor:pointer}
+    button.primary{background:#6d28d9;border-color:#6d28d9;color:#fff}
+    #msg{margin-top:14px;font-size:13px}
+  </style>
+</head>
+<body>
+  <h2>제타 호감도 패널 설정</h2>
+  <p class="hint">대화 장면 텍스트가 분석을 위해 Google Gemini API로 전송됩니다. API 키는 이 브라우저의 확장 프로그램 저장소(chrome.storage.local)에만 저장됩니다.</p>
+
+  <label for="apiKey">Gemini API 키</label>
+  <input id="apiKey" type="password" autocomplete="off" placeholder="AIza...">
+  <div class="hint">Google AI Studio에서 발급한 키</div>
+
+  <label for="model">모델</label>
+  <input id="model" type="text" placeholder="gemini-3.8-flash">
+  <div class="hint">비워 두면 gemini-3.8-flash 를 사용합니다.</div>
+
+  <div class="btns">
+    <button class="primary" id="save">저장</button>
+    <button id="test">연결 테스트</button>
+  </div>
+  <div id="msg"></div>
+  <script src="options.js"></script>
+</body>
+</html>

@@ -3,6 +3,19 @@
   "name": "제타 호감도 패널",
   "version": "0.1.0",
   "description": "제타 대화에서 캐릭터들의 반응을 읽고, 유저에 대한 호감도 변화를 근거 문장과 함께 보여줍니다.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "action": {
+    "default_title": "제타 호감도 패널 설정"
+  },
+  "options_page": "options.html",
   "content_scripts": [
     {
       "matches": [

@@ -1,0 +1,51 @@
+// Gemini에 보낼 프롬프트와 응답 형식(JSON 스키마).
+// background.js 에서 importScripts 로 불러온다.
+
+const AFFINITY_SCHEMA = {
+  type: 'object',
+  properties: {
+    changes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: '캐릭터 이름 (장면에 나온 표기 그대로)' },
+          delta: { type: 'integer', description: '유저에 대한 호감 변화. -2 ~ +2' },
+          evidence: { type: 'string', description: '장면 원문에서 그대로 복사한 짧은 구절 (40자 이내)' },
+          reason: { type: 'string', description: '판단 이유 한 문장' },
+        },
+        required: ['name', 'delta', 'evidence', 'reason'],
+      },
+    },
+  },
+  required: ['changes'],
+};
+
+// scene: { userName, userText, blocks: [{type, name?, acts[], speech}], roster: [이름...] }
+function buildAffinityPrompt(scene) {
+  const lines = scene.blocks.map((b) => {
+    const acts = b.acts.length ? `(행동) ${b.acts.join(' / ')}` : '';
+    const speech = b.speech ? `(대사) "${b.speech}"` : '';
+    return b.type === 'char'
+      ? `[캐릭터] ${b.name}: ${[acts, speech].filter(Boolean).join(' ')}`
+      : `[나레이션] ${[...b.acts, b.speech].filter(Boolean).join(' ')}`;
+  });
+
+  return [
+    `너는 여러 캐릭터가 등장하는 대화형 스토리의 한 장면을 읽고, 각 캐릭터가 주인공 "${scene.userName}"에게 갖는 호감이 이번 장면에서 어떻게 변했는지 추정하는 분석가다.`,
+    '',
+    '규칙',
+    `- 평가 대상은 이번 장면에 등장하거나 나레이션에서 행동이 묘사된 캐릭터뿐이다. 알려진 캐릭터: ${scene.roster.join(', ') || '(없음)'}`,
+    `- "${scene.userName}" 자신은 평가하지 않는다.`,
+    `- "${scene.userName}"를 향한 태도만 본다. 다른 인물끼리의 감정은 무시한다.`,
+    '- delta: +2 크게 좋아짐, +1 조금 좋아짐, 0 변화 없음 또는 판단 불가, -1 조금 나빠짐, -2 크게 나빠짐.',
+    '- 근거가 약하면 0으로 둔다. 과장하지 않는다.',
+    '- evidence 는 아래 장면 원문에서 글자 그대로 복사한다. 원문에 없는 말을 만들면 안 된다.',
+    '- 태도가 전혀 드러나지 않은 캐릭터는 목록에서 뺀다.',
+    '',
+    `유저(${scene.userName})의 메시지: "${scene.userText}"`,
+    '',
+    '이번 장면',
+    ...lines,
+  ].join('\n');
+}
