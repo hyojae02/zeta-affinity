@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "zeta-probe (진단용)",
+  "version": "0.0.1",
+  "description": "frame.pingpong.ai 프레임 안 DOM 구조를 콘솔에 출력하는 진단용 익스텐션. 아무것도 바꾸거나 전송하지 않음.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://frame.pingpong.ai/*"
+      ],
+      "js": [
+        "probe.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
