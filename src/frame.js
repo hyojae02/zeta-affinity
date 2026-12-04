@@ -33,7 +33,8 @@
         const delta = Math.max(-2, Math.min(2, Math.round(Number(c.delta) || 0)));
         const ev = (c.evidence || '').trim();
         const evidenceFound = ev.length > 0 && text.includes(norm(ev));
-        const knownName = roster.includes(c.name);
+        // 대사가 없고 나레이션에만 나온 인물도 있으므로, 장면 원문에 이름이 있으면 인정한다
+        const knownName = roster.includes(c.name) || text.includes(norm(c.name));
         return {
           name: c.name, delta, evidence: ev, reason: (c.reason || '').trim(),
           // 근거를 원문에서 찾지 못했거나 모르는 이름이면 표시만 하고 합계에는 넣지 않는다
