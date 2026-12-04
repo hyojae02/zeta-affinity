@@ -1,12 +1,57 @@
 // 바깥 페이지(zeta-ai.io)에서 도는 코드.
 // - 대화창은 다른 도메인(frame.pingpong.ai) iframe 안에 있어서 여기서는 대화를 읽을 수 없다.
-// - 대신 방 ID(주소의 /rooms/<id>)를 프레임에 알려 주고, 프레임이 보낸 데이터로 대화창 옆에 패널을 그린다.
+// - 대신 방 ID(주소의 /rooms/<id>)와 플롯 ID를 프레임에 알려 주고, 프레임이 보낸 데이터로 대화창 옆에 패널을 그린다.
 (() => {
   const FRAME_ORIGIN = 'https://frame.pingpong.ai';
   const frameEl = () => document.querySelector(`iframe[src^="${FRAME_ORIGIN}"]`);
   const roomIdFromUrl = () => (location.pathname.match(/\/rooms\/([0-9a-f-]+)/) || [])[1] || null;
   const toFrame = (data) => frameEl()?.contentWindow?.postMessage({ __zetaAffinity: data }, FRAME_ORIGIN);
-  const sendRoom = () => { const id = roomIdFromUrl(); if (id) toFrame({ type: 'room', roomId: id }); };
+  const sendRoom = () => {
+    const id = roomIdFromUrl();
+    if (id) toFrame({ type: 'room', roomId: id, plotId: plot.status === 'ok' ? plot.id : null });
+  };
+
+  // ---------- 플롯 소개 찾기 ----------
+  // 대화방 주소에는 플롯 ID가 없다. 대신 제타 페이지가 스스로 부르는 요청
+  // (api.zeta-ai.io/v1/plots/<플롯ID>/rooms/<방ID>/...) 주소에 들어 있어서 거기서 찾는다.
+  // 찾지 못하면 사용자가 플롯 프로필 주소를 붙여넣을 수 있다.
+  let plot = { status: 'idle' }; // idle | searching | ok | missing | error
+  const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+  const plotIdFromNetwork = (roomId) => {
+    const re = new RegExp(`/v1/plots/(${UUID.source})/rooms/${roomId}`);
+    for (const e of performance.getEntriesByType('resource')) {
+      const m = e.name.match(re);
+      if (m) return m[1];
+    }
+    return null;
+  };
+
+  async function usePlot(roomId, plotId) {
+    plot = { status: 'loading' }; // 불러오는 동안 findPlot 이 또 부르지 않도록
+    drawPlot();
+    const res = await chrome.runtime.sendMessage({ type: 'load-plot', plotId });
+    if (roomIdFromUrl() !== roomId) return; // 그 사이 다른 방으로 이동함
+    if (res && res.ok) {
+      plot = { status: 'ok', id: plotId, name: res.name, count: res.count };
+      await chrome.storage.local.set({ [`roomPlot:${roomId}`]: plotId });
+    } else {
+      plot = { status: 'error', error: res?.error || '응답 없음' };
+    }
+    drawPlot();
+    sendRoom();
+  }
+
+  let searchTries = 0;
+  async function findPlot() {
+    const roomId = roomIdFromUrl();
+    if (!roomId || !(plot.status === 'idle' || plot.status === 'searching')) return;
+    const saved = (await chrome.storage.local.get(`roomPlot:${roomId}`))[`roomPlot:${roomId}`];
+    const found = saved || plotIdFromNetwork(roomId);
+    if (found) return usePlot(roomId, found);
+    plot = { status: ++searchTries > 15 ? 'missing' : 'searching' }; // 15초 동안 못 찾으면 직접 입력
+    drawPlot();
+  }
 
   // ---------- 패널 뼈대 (shadow DOM: 제타 스타일과 섞이지 않게) ----------
   const host = document.createElement('div');
@@ -35,6 +80,12 @@
       .why{color:#a1a1aa}
       .warn{color:#fbbf24}
       .empty{margin-top:10px;color:#71717a}
+      .plot{margin-top:8px;padding:6px 8px;border-radius:8px;background:#202027;color:#a1a1aa}
+      .plot b{color:#e5e7eb;font-weight:600}
+      .plot .in{display:flex;gap:4px;margin-top:4px}
+      .plot input{flex:1;min-width:0;background:#17171c;color:#e5e7eb;border:1px solid #3f3f46;border-radius:6px;padding:3px 6px;font-size:11px}
+      .plot button{flex:0 0 auto;padding:3px 8px}
+      .link{background:none;border:0;color:#a78bfa;padding:0 0 0 4px;cursor:pointer;font-size:11px}
       .btns{display:flex;gap:6px;margin-top:12px}
       button{flex:1;background:#27272a;color:#e5e7eb;border:1px solid #3f3f46;border-radius:8px;padding:5px 0;font-size:11px;cursor:pointer}
       button:hover{background:#3f3f46} button:disabled{opacity:.4;cursor:default}
@@ -42,11 +93,12 @@
     <div class="p">
       <div class="head"><span class="title">호감도</span><span class="st" id="st"></span></div>
       <div class="note">AI가 장면을 읽고 추정한 값입니다. 근거 문장과 함께 보세요.</div>
+      <div id="plot" class="plot"></div>
       <div id="err"></div>
       <div class="scene" id="scene"></div>
       <div id="board"></div>
       <div class="btns">
-        <button id="again">이번 장면 다시 분석</button>
+        <button id="again">다시 분석</button>
         <button id="reset">초기화</button>
         <button id="opts">설정</button>
       </div>
@@ -69,6 +121,35 @@
     resetArmed = false; $('reset').textContent = '초기화';
     toFrame({ type: 'reset-room' });
   };
+
+  // ---------- 플롯 표시 ----------
+  function drawPlot() {
+    const box = $('plot');
+    if (plot.status === 'ok') {
+      const change = h('button', 'link', '변경');
+      change.onclick = () => { plot = { status: 'missing' }; drawPlot(); };
+      box.replaceChildren('플롯 소개 반영: ', h('b', null, plot.name), ` · 인물 ${plot.count}명`, change);
+      return;
+    }
+    if (plot.status === 'searching' || plot.status === 'idle' || plot.status === 'loading') {
+      box.replaceChildren('플롯 소개를 찾는 중…');
+      return;
+    }
+    // missing / error: 플롯 프로필 주소(또는 ID)를 직접 넣는다
+    const input = h('input');
+    input.placeholder = 'zeta-ai.io/ko/plots/…/profile 주소';
+    const ok = h('button', null, '불러오기');
+    ok.onclick = () => {
+      const id = (input.value.match(UUID) || [])[0];
+      if (id) usePlot(roomIdFromUrl(), id);
+      else input.value = '', input.placeholder = '주소에서 플롯 ID를 찾지 못했어요';
+    };
+    box.replaceChildren(
+      plot.status === 'error' ? `플롯 소개를 불러오지 못했어요 (${plot.error}).` : '플롯 소개를 자동으로 찾지 못했어요.',
+      ' 플롯 프로필 주소를 넣으면 인물 관계를 참고해 더 정확히 분석해요.',
+      h('div', 'in', input, ok),
+    );
+  }
 
   // ---------- 그리기 ----------
   const STATUS = { idle: '대기', busy: '답변 생성 중', analyzing: '분석 중', error: '오류' };
@@ -138,7 +219,13 @@
   // 제타는 페이지 이동 시 새로고침하지 않으므로(Next.js) 주소 변화를 따라간다
   let lastPath = '';
   setInterval(() => {
-    if (location.pathname !== lastPath) { lastPath = location.pathname; sendRoom(); }
+    if (location.pathname !== lastPath) {
+      lastPath = location.pathname;
+      plot = { status: 'idle' };
+      searchTries = 0;
+      sendRoom();
+    }
+    findPlot();
     if (!roomIdFromUrl()) host.style.display = 'none';
     else place();
   }, 1000);

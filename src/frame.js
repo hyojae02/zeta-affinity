@@ -9,6 +9,7 @@
   const TOP_ORIGIN = 'https://zeta-ai.io';
 
   let roomId = null;      // 바깥 페이지 주소(/rooms/<id>)에서 받아온다
+  let plotId = null;      // 바깥 페이지가 찾아 준 플롯 ID (없으면 플롯 소개 없이 분석)
   let prev = null;        // 직전 화면 상태
   let status = 'idle';    // idle | busy | analyzing | error
   let errorText = '';
@@ -19,6 +20,8 @@
   const roomKey = () => `room:${roomId}`;
   const loadRoom = async () => (await chrome.storage.local.get(roomKey()))[roomKey()] || { turns: {} };
   const saveRoom = (room) => chrome.storage.local.set({ [roomKey()]: room });
+  // plot:<id> = { name, summary, characters: [{ name, description }] }  (background.js 가 저장)
+  const loadPlot = async () => (plotId ? (await chrome.storage.local.get(`plot:${plotId}`))[`plot:${plotId}`] || null : null);
 
   // ---------- 검증 ----------
   // 근거 문장이 실제 장면에 있는지 확인한다. 공백·따옴표·말줄임 차이는 무시한다.
@@ -47,9 +50,10 @@
     // delta 0 도 남긴다: "평가했지만 변화 없음"과 "평가하지 않음"을 구분해서 보여주기 위해
   };
 
-  // 이 방에서 지금까지 말한 캐릭터 이름 + 이번 장면 화자
-  const rosterOf = (room, blocks) => {
+  // 플롯에 등록된 캐릭터 + 이 방에서 지금까지 말한 캐릭터 + 이번 장면 화자
+  const rosterOf = (room, blocks, plot) => {
     const names = new Set(blocks.filter((b) => b.type === 'char').map((b) => b.name));
+    for (const c of plot?.characters || []) names.add(c.name);
     for (const t of Object.values(room.turns)) for (const s of Object.values(t.slides)) for (const n of s.speakers || []) names.add(n);
     return [...names];
   };
@@ -78,11 +82,12 @@
     inflight.add(id);
     status = 'analyzing';
     render();
-    const roster = rosterOf(room, turn.blocks);
+    const plot = await loadPlot();
+    const roster = rosterOf(room, turn.blocks, plot);
     try {
       const res = await chrome.runtime.sendMessage({
         type: 'analyze',
-        scene: { userName: turn.user.name, userText: turn.user.text, blocks: turn.blocks, roster },
+        scene: { userName: turn.user.name, userText: turn.user.text, blocks: turn.blocks, roster, plot },
       });
       if (!res || !res.ok) throw new Error(res?.error || '응답 없음');
       const fresh = await loadRoom();
@@ -91,6 +96,7 @@
         changes: validate(res.changes, turn.blocks, roster, turn.user.name),
         speakers: [...new Set(turn.blocks.filter((b) => b.type === 'char').map((b) => b.name))],
         raw: (res.raw || '').slice(0, 3000), // 원인 확인용 Gemini 응답 원문
+        usedPlot: !!plot, // 플롯 소개를 넣고 분석했는지 (나중에 비교용)
         at: Date.now(),
       };
       await saveRoom(fresh);
@@ -171,6 +177,7 @@
     if (e.origin !== TOP_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
     const msg = e.data.__zetaAffinity;
     if (msg.type === 'room') {
+      plotId = msg.plotId || null;
       if (roomId !== msg.roomId) { roomId = msg.roomId; prev = null; tick(); }
     } else if (msg.type === 'analyze-now') {
       analyze(ZetaReader.read().turn, { force: true });

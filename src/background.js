@@ -1,5 +1,5 @@
-// 백그라운드(서비스 워커): Gemini API 호출만 담당한다.
-// 콘텐츠 스크립트가 아니라 여기서 호출하는 이유: API 키를 제타 페이지 쪽 코드에 넘기지 않기 위해서.
+// 백그라운드(서비스 워커): 외부 요청 담당 (Gemini 호출, 제타 플롯 정보 불러오기)
+// Gemini 를 콘텐츠 스크립트가 아니라 여기서 호출하는 이유: API 키를 제타 페이지 쪽 코드에 넘기지 않기 위해서.
 importScripts('prompt.js');
 
 const DEFAULT_MODEL = 'gemini-3.8-flash';
@@ -57,7 +57,32 @@ async function listModels() {
     .map((m) => m.name.replace(/^models\//, ''));
 }
 
+// 플롯 소개(인물 설정)를 불러온다. 플롯 프로필 페이지가 쓰는 공개 API이며 로그인 정보 없이 응답한다.
+// 공식 문서가 있는 API가 아니므로 형식이 바뀔 수 있다 → 필요한 필드만 골라 저장한다.
+async function loadPlot(plotId) {
+  if (!/^[0-9a-f-]{36}$/.test(plotId)) throw new Error('플롯 ID 형식이 아님');
+  const res = await fetch(`https://api.zeta-ai.io/v1/plots/${plotId}`, { credentials: 'omit' });
+  if (!res.ok) throw new Error(`플롯 정보를 불러오지 못함 (${res.status})`);
+  const j = await res.json();
+  const plot = {
+    id: plotId,
+    name: j.name || '',
+    summary: (j.longDescription || j.shortDescription || '').slice(0, 1500),
+    characters: (j.characters || []).map((c) => ({ name: (c.name || '').trim(), description: (c.description || '').slice(0, 400) }))
+      .filter((c) => c.name),
+    fetchedAt: Date.now(),
+  };
+  await chrome.storage.local.set({ [`plot:${plotId}`]: plot });
+  return plot;
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'load-plot') {
+    loadPlot(msg.plotId)
+      .then((p) => sendResponse({ ok: true, name: p.name, count: p.characters.length }))
+      .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg.type === 'analyze') {
     callGemini(buildAffinityPrompt(msg.scene), AFFINITY_SCHEMA)
       .then(({ parsed, raw }) => {
