@@ -72,5 +72,19 @@ var ZetaReader = (() => {
     };
   };
 
-  return { read, clean };
+  // 지금 보이는 답변 슬라이드에서 match 를 만족하는 가장 작은 요소를 찾는다.
+  // (패널에서 근거 문장을 눌렀을 때 대화창의 그 자리로 옮겨 가려고 쓴다)
+  // 작은 단위부터 본다: 행동 묘사(em) → 대사 문단(.chat p) → 블록 전체
+  const locate = (match) => {
+    const ais = [...document.querySelectorAll(SEL.items)].filter(isAiItem)
+      .sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+    const box = ais.at(-1)?.querySelector('.swiper-slide-active')?.firstElementChild;
+    if (!box) return null;
+    // em 이 p 안에 있어서 'em, .chat p' 로 한꺼번에 찾으면 문서 순서상 p 가 먼저 걸린다 → 따로 찾는다
+    return [...box.querySelectorAll('em')].find(match)
+      || [...box.querySelectorAll('.chat p')].find(match)
+      || [...box.children].find(match) || null;
+  };
+
+  return { read, clean, locate };
 })();

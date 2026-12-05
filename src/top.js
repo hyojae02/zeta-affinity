@@ -91,7 +91,11 @@
       .bar{height:4px;margin-top:5px;border-radius:2px;background:#3f3f46;position:relative;overflow:hidden}
       .bar i{position:absolute;top:0;bottom:0}
       .d{font-weight:700}.up{color:#4ade80}.down{color:#f87171}
-      .ev{margin-top:4px;color:#c4b5fd;font-style:italic}
+      .ev{display:block;width:100%;flex:none;margin-top:4px;padding:0;background:none;border:0;border-radius:0;
+          color:#c4b5fd;font:inherit;font-style:italic;text-align:left;cursor:pointer}
+      .ev:hover{background:none;text-decoration:underline}
+      .toast{margin-top:8px;padding:6px 8px;border-radius:8px;background:#422006;color:#fde68a}
+      .toast:empty{display:none}
       .why{color:#a1a1aa}
       .warn{color:#fbbf24}
       .empty{margin-top:10px;color:#71717a}
@@ -112,6 +116,7 @@
       <div id="err"></div>
       <div class="scene" id="scene"></div>
       <div id="board"></div>
+      <div id="toast" class="toast"></div>
       <div class="btns">
         <button id="again">다시 분석</button>
         <button id="reset">초기화</button>
@@ -197,11 +202,25 @@
       return h('div', `row ${c ? 'changed' : ''}`,
         h('div', 'top', h('span', 'name', r.name), delta, h('span', 'total', `합계 ${sign(r.total)}`)),
         bar,
-        c ? h('div', 'ev', `“${c.evidence}”`) : null,
+        c ? evidenceButton(c.evidence) : null,
         c && c.reason ? h('div', 'why', c.reason) : null,
         c && !c.verified ? h('div', 'warn', `⚠ ${c.problem} — 합계에 넣지 않음`) : null,
       );
     }));
+  }
+
+  // 근거 문장을 누르면 프레임에 "그 자리로 이동"을 요청한다. 결과는 jump-result 로 돌아온다.
+  function evidenceButton(text) {
+    const b = h('button', 'ev', `“${text}”`);
+    b.title = '대화창에서 이 문장 보기';
+    b.onclick = () => toFrame({ type: 'jump', text });
+    return b;
+  }
+  let toastTimer = 0;
+  function toast(text) {
+    clearTimeout(toastTimer);
+    $('toast').textContent = text;
+    toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 3000);
   }
 
   // 대화창(iframe) 오른쪽 빈 공간에 붙인다. 공간이 없으면 화면 오른쪽 위에 겹쳐 띄운다.
@@ -225,6 +244,7 @@
     if (!alive()) return showStale();
     if (msg.type === 'stale') return;
     if (msg.type === 'hello') sendRoom();
+    if (msg.type === 'jump-result' && !msg.ok) toast('대화창에서 이 문장을 찾지 못했어요. 지금 보이는 답변의 근거인지 확인해 주세요.');
     if (msg.type === 'render') {
       if (!msg.model.roomKnown) sendRoom(); // 프레임이 방 ID를 아직 못 받았으면 다시 보낸다
       place();

@@ -188,6 +188,24 @@
     }, 100);
   }
 
+  // ---------- 근거 문장으로 이동 ----------
+  // 패널에서 근거 문장을 누르면 대화창의 그 자리로 스크롤하고 잠깐 강조한다.
+  // 근거 검증과 같은 norm 으로 비교한다 (공백·따옴표·말줄임 차이 무시).
+  // element.animate 는 요소의 속성을 바꾸지 않아서 제타 DOM 을 건드리지 않고, 화면 감시(MutationObserver)도 반응하지 않는다.
+  function jumpTo(text) {
+    const target = norm(text);
+    if (target.length < 2) return false;
+    const el = ZetaReader.locate((node) => norm(node.innerText).includes(target));
+    if (!el) return false;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.animate(
+      [{ backgroundColor: 'rgba(167,139,250,.5)', boxShadow: '0 0 0 3px rgba(167,139,250,.5)' },
+       { backgroundColor: 'rgba(167,139,250,0)', boxShadow: '0 0 0 3px rgba(167,139,250,0)' }],
+      { duration: 2200, delay: 300, easing: 'ease-out', fill: 'backwards' },
+    );
+    return true;
+  }
+
   // ---------- 바깥 페이지와 연결 ----------
   const post = (data) => window.parent.postMessage({ __zetaAffinity: data }, TOP_ORIGIN);
 
@@ -200,6 +218,8 @@
       if (roomId !== msg.roomId) { roomId = msg.roomId; prev = null; tick(); }
     } else if (msg.type === 'analyze-now') {
       analyze(ZetaReader.read().turn, { force: true });
+    } else if (msg.type === 'jump' && typeof msg.text === 'string') {
+      post({ type: 'jump-result', ok: jumpTo(msg.text.slice(0, 300)) });
     } else if (msg.type === 'reset-room' && roomId) {
       chrome.storage.local.remove(roomKey()).then(render);
     }
