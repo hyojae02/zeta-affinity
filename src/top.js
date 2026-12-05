@@ -218,9 +218,12 @@
 
   // ---------- 프레임과 연결 ----------
   addEventListener('message', (e) => {
-    if (e.origin !== FRAME_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
+    // 출처 확인: 대화창 iframe 이 보낸 메시지만 받는다
+    if (e.origin !== FRAME_ORIGIN || e.source !== frameEl()?.contentWindow || !e.data || !e.data.__zetaAffinity) return;
     const msg = e.data.__zetaAffinity;
-    if (msg.type === 'stale' || !alive()) return showStale();
+    // "stale" 메시지만 믿지 않고, 이 스크립트도 실제로 연결이 끊겼는지 직접 확인한다
+    if (!alive()) return showStale();
+    if (msg.type === 'stale') return;
     if (msg.type === 'hello') sendRoom();
     if (msg.type === 'render') {
       if (!msg.model.roomKnown) sendRoom(); // 프레임이 방 ID를 아직 못 받았으면 다시 보낸다

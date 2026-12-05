@@ -66,9 +66,9 @@ async function loadPlot(plotId) {
   const j = await res.json();
   const plot = {
     id: plotId,
-    name: j.name || '',
+    name: String(j.name || '').slice(0, 100),
     summary: (j.longDescription || j.shortDescription || '').slice(0, 1500),
-    characters: (j.characters || []).map((c) => ({ name: (c.name || '').trim(), description: (c.description || '').slice(0, 400) }))
+    characters: (j.characters || []).map((c) => ({ name: String(c.name || '').trim().slice(0, 40), description: String(c.description || '').slice(0, 400) }))
       .filter((c) => c.name),
     fetchedAt: Date.now(),
   };

@@ -192,7 +192,7 @@
   const post = (data) => window.parent.postMessage({ __zetaAffinity: data }, TOP_ORIGIN);
 
   addEventListener('message', (e) => {
-    if (e.origin !== TOP_ORIGIN || !e.data || !e.data.__zetaAffinity) return;
+    if (e.origin !== TOP_ORIGIN || e.source !== window.parent || !e.data || !e.data.__zetaAffinity) return; // 바깥 제타 페이지가 보낸 것만
     if (!alive()) return stopForUpdate();
     const msg = e.data.__zetaAffinity;
     if (msg.type === 'room') {
