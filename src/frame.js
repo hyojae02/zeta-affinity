@@ -42,6 +42,8 @@
   // 프롬프트에 붙인 표시([캐릭터], (행동), "이름:")를 AI가 근거에 같이 복사하는 경우가 있어 지운다 (실제로 겪음)
   const stripLabels = (s) => (s || '').replace(/\[(캐릭터|나레이션)\]|\((행동|대사)\)/g, ' ').replace(/^\s*[^\s:]{1,10}:\s*/, '');
   const norm = (s) => stripLabels(s).replace(/[\s"'“”‘’.…,!?~*]/g, '');
+  // "네", "응"처럼 너무 짧은 근거는 장면 어딘가에 거의 항상 있어서 검증 의미가 없다 (보안 검토에서 지적)
+  const MIN_EVIDENCE = 4; // 공백·문장부호를 뺀 글자 수
   const sceneText = (blocks) => norm(blocks.map((b) => [b.name, ...b.acts, b.speech].join(' ')).join(' '));
 
   const validate = (changes, blocks, roster, userName) => {
@@ -51,14 +53,15 @@
       .map((c) => {
         const delta = Math.max(-2, Math.min(2, Math.round(Number(c.delta) || 0)));
         const ev = stripLabels(c.evidence).replace(/\s+/g, ' ').trim();
-        const evidenceFound = ev.length > 0 && text.includes(norm(ev));
+        const tooShort = norm(ev).length < MIN_EVIDENCE;
+        const evidenceFound = !tooShort && text.includes(norm(ev));
         // 대사가 없고 나레이션에만 나온 인물도 있으므로, 장면 원문에 이름이 있으면 인정한다
         const knownName = roster.includes(c.name) || text.includes(norm(c.name));
         return {
           name: c.name, delta, evidence: ev, reason: (c.reason || '').trim(),
           // 근거를 원문에서 찾지 못했거나 모르는 이름이면 표시만 하고 합계에는 넣지 않는다
           verified: evidenceFound && knownName,
-          problem: !evidenceFound ? '근거 문장을 장면에서 찾지 못함' : !knownName ? '장면에 없는 이름' : '',
+          problem: tooShort ? '근거가 너무 짧아 확인할 수 없음' : !evidenceFound ? '근거 문장을 장면에서 찾지 못함' : !knownName ? '장면에 없는 이름' : '',
         };
       });
     // delta 0 도 남긴다: "평가했지만 변화 없음"과 "평가하지 않음"을 구분해서 보여주기 위해
@@ -184,7 +187,6 @@
             slideNo: turn.slideNo, slideCount: turn.slideCount,
             speakers: [...new Set(turn.blocks.filter((b) => b.type === 'char').map((b) => b.name))],
           } : null,
-          raw: current?.raw ?? null, // 화면에는 안 그림. 디버깅할 때만 확인
           board: [...board.values()].sort((a, b) => (b.last ? 1 : 0) - (a.last ? 1 : 0) || b.total - a.total),
         },
       });
