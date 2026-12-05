@@ -20,13 +20,27 @@ function bodies(prompt, schema) {
   ];
 }
 
+// 일시적인 오류(요청 한도 초과 429, 서버 오류 5xx, 네트워크 끊김)는 잠깐 기다렸다가 한 번만 다시 보낸다.
+// 키 오류(401/403)나 형식 오류(400)는 다시 보내도 같으므로 바로 돌려준다.
+const RETRY_DELAY_MS = 2000;
+const transient = (status) => status === 429 || status >= 500;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function send(url, init) {
+  try {
+    const res = await fetch(url, init);
+    if (!transient(res.status)) return res;
+  } catch { /* 네트워크 오류: 아래에서 한 번 더 */ }
+  await sleep(RETRY_DELAY_MS);
+  return fetch(url, init);
+}
+
 async function callGemini(prompt, schema) {
   const { apiKey, model } = await getSettings();
   if (!apiKey) throw new Error('NO_KEY');
 
   let lastError = '';
   for (const body of bodies(prompt, schema)) {
-    const res = await fetch(ENDPOINT(model), {
+    const res = await send(ENDPOINT(model), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
