@@ -152,20 +152,23 @@
       let room;
       try { room = roomId ? await loadRoom() : { turns: {} }; } catch { return stopForUpdate(); }
       const turn = prev?.turn;
-      const board = new Map(); // 이름 → { total, last }
+      const board = new Map(); // 이름 → { total, last, history }
+      const newRow = (name) => ({ name, total: 0, history: [] });
 
       // 유저 메시지 순서대로, 각 메시지에서 지금 선택된 슬라이드 결과만 더한다
+      // history: 캐릭터별로 장면마다 무엇 때문에 몇 점 바뀌었는지 (합계와 같은 규칙: 선택된 슬라이드만)
       const turns = Object.entries(room.turns).sort((a, b) => a[1].order - b[1].order);
-      for (const [, tr] of turns) {
+      turns.forEach(([, tr], i) => {
         for (const c of tr.slides[tr.active]?.changes || []) {
-          const row = board.get(c.name) || { name: c.name, total: 0 };
+          const row = board.get(c.name) || newRow(c.name);
           if (c.verified) row.total += c.delta;
+          row.history.push({ scene: i + 1, delta: c.delta, evidence: c.evidence, reason: c.reason, verified: c.verified, total: row.total });
           board.set(c.name, row);
         }
-      }
+      });
       const current = turn?.user ? room.turns[turn.user.key]?.slides[turn.slideNo] : null;
       for (const c of current?.changes || []) {
-        const row = board.get(c.name) || { name: c.name, total: 0 };
+        const row = board.get(c.name) || newRow(c.name);
         row.last = c;
         board.set(c.name, row);
       }

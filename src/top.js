@@ -94,6 +94,12 @@
       .ev{display:block;width:100%;flex:none;margin-top:4px;padding:0;background:none;border:0;border-radius:0;
           color:#c4b5fd;font:inherit;font-style:italic;text-align:left;cursor:pointer}
       .ev:hover{background:none;text-decoration:underline}
+      .more{flex:none;width:auto;padding:0 6px;border-radius:6px;background:none;border:1px solid #3f3f46;color:#a1a1aa;font-size:10px}
+      .hist{margin-top:6px;padding-top:6px;border-top:1px solid #3f3f46}
+      .hi{margin-top:4px;color:#a1a1aa}
+      .hi .meta{color:#71717a;font-size:11px}
+      .hi .q{color:#d4d4d8;font-style:italic}
+      .hi.off{opacity:.55}
       .toast{margin-top:8px;padding:6px 8px;border-radius:8px;background:#422006;color:#fde68a}
       .toast:empty{display:none}
       .why{color:#a1a1aa}
@@ -175,7 +181,25 @@
   const STATUS = { idle: '대기', busy: '답변 생성 중', analyzing: '분석 중', error: '오류' };
   const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
 
+  // 기록을 펼친 캐릭터 (패널은 화면이 바뀔 때마다 다시 그려지므로 따로 기억한다)
+  const opened = new Set();
+  let lastModel = null;
+
+  // 캐릭터 한 명의 장면별 기록: 최근 장면부터, 각 줄에 변화·그때의 합계·근거·이유
+  function historyList(r) {
+    return h('div', 'hist', ...r.history.slice().reverse().map((x) => {
+      const d = x.delta > 0 ? `▲${x.delta}` : x.delta < 0 ? `▼${-x.delta}` : '변화 없음';
+      return h('div', `hi ${x.verified ? '' : 'off'}`,
+        h('div', 'meta', h('span', `d ${x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : ''}`, d),
+          ` · 장면 ${x.scene} · 합계 ${sign(x.total)}`, x.verified ? '' : ' · 근거 확인 안 됨(합계 제외)'),
+        x.evidence ? h('div', 'q', `“${x.evidence}”`) : null,
+        x.reason ? h('div', null, x.reason) : null,
+      );
+    }));
+  }
+
   function draw(m) {
+    lastModel = m;
     $('st').className = `st ${m.status}`;
     $('st').textContent = STATUS[m.status] || m.status;
     $('err').replaceChildren(m.errorText ? h('div', 'err', m.errorText) : '');
@@ -198,13 +222,17 @@
         style: `left:${r.total >= 0 ? 50 : 50 - pct}%;width:${pct}%;background:${r.total >= 0 ? '#4ade80' : '#f87171'}`,
       }));
       const c = r.last;
+      const isOpen = opened.has(r.name);
+      const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
+      if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
       const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
       return h('div', `row ${c ? 'changed' : ''}`,
-        h('div', 'top', h('span', 'name', r.name), delta, h('span', 'total', `합계 ${sign(r.total)}`)),
+        h('div', 'top', h('span', 'name', r.name), delta, h('span', 'total', `합계 ${sign(r.total)}`), more),
         bar,
         c ? evidenceButton(c.evidence) : null,
         c && c.reason ? h('div', 'why', c.reason) : null,
         c && !c.verified ? h('div', 'warn', `⚠ ${c.problem} — 합계에 넣지 않음`) : null,
+        isOpen ? historyList(r) : null,
       );
     }));
   }
