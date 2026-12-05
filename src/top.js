@@ -76,7 +76,12 @@
     <style>
       .p{width:280px;max-height:calc(100vh - 40px);overflow:auto;box-sizing:border-box;background:#17171c;color:#e5e7eb;
          font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;border:1px solid #3f3f46;border-radius:14px;padding:12px}
-      .head{display:flex;align-items:center;justify-content:space-between}
+      .head{display:flex;align-items:center;gap:6px}
+      .title{flex:1}
+      .min{flex:none;width:22px;padding:0;border-radius:6px;font-size:13px;line-height:18px}
+      .p.mini{width:auto}
+      .p.mini > :not(.head){display:none}
+      .others{display:block;width:100%;margin-top:8px;padding:6px 8px;text-align:left;color:#a1a1aa;background:#1c1c22;border-style:dashed}
       .title{font-weight:700;font-size:14px;color:#c4b5fd}
       .st{font-size:11px;padding:1px 8px;border-radius:8px;background:#27272a;color:#a1a1aa}
       .st.busy{background:#78350f;color:#fde68a}.st.analyzing{background:#4c1d95;color:#ddd6fe}.st.error{background:#7f1d1d;color:#fecaca}
@@ -120,7 +125,7 @@
       button:hover{background:#3f3f46} button:disabled{opacity:.4;cursor:default}
     </style>
     <div class="p">
-      <div class="head"><span class="title">호감도</span><span class="st" id="st"></span></div>
+      <div class="head"><span class="title">호감도</span><span class="st" id="st"></span><button id="min" class="min" title="패널 접기">–</button></div>
       <div class="note">AI가 장면을 읽고 추정한 값입니다. 근거 문장과 함께 보세요.</div>
       <div id="plot" class="plot"></div>
       <div id="err"></div>
@@ -142,6 +147,19 @@
     for (const k of kids) if (k != null) el.append(k);
     return el;
   };
+
+  // 최소화: 대화창을 가릴 때 제목·상태만 남긴다. 상태는 다음에 열 때도 유지한다.
+  const setMini = (on) => {
+    root.querySelector('.p').classList.toggle('mini', on);
+    $('min').textContent = on ? '+' : '–';
+    $('min').title = on ? '패널 펼치기' : '패널 접기';
+  };
+  $('min').onclick = () => {
+    const on = !root.querySelector('.p').classList.contains('mini');
+    setMini(on);
+    if (alive()) chrome.storage.local.set({ panelMini: on });
+  };
+  chrome.storage.local.get('panelMini').then((v) => setMini(!!v.panelMini)).catch(() => {});
 
   $('again').onclick = () => toFrame({ type: 'analyze-now' });
   $('opts').onclick = () => chrome.runtime.sendMessage({ type: 'open-options' });
@@ -199,6 +217,7 @@
 
   // 기록을 펼친 캐릭터 (패널은 화면이 바뀔 때마다 다시 그려지므로 따로 기억한다)
   const opened = new Set();
+  let showRest = false; // "그 외 N명"을 펼쳤는지
   let lastModel = null;
 
   // 캐릭터 한 명의 장면별 기록: 최근 장면부터, 각 줄에 변화·그때의 합계·근거·이유
@@ -232,32 +251,41 @@
         : '메시지를 보내면 답변이 끝난 뒤 자동으로 분석합니다.'));
       return;
     }
-    $('board').replaceChildren(...m.board.map((r) => {
-      const pct = Math.min(50, Math.abs(r.total) * 5); // 합계 ±10 이면 막대 끝
-      const bar = h('div', 'bar', Object.assign(document.createElement('i'), {
-        style: `left:${r.total >= 0 ? 50 : 50 - pct}%;width:${pct}%;background:${r.total >= 0 ? '#4ade80' : '#f87171'}`,
-      }));
-      const c = r.last;
-      const isOpen = opened.has(r.name);
-      // 이번 장면 때문에 단계가 바뀌었으면 "보통 → 관심"을 보여준다 (합계에 들어간 변화만)
-      const stage = stageOf(r.total);
-      const before = c && c.verified ? stageOf(r.total - c.delta) : stage;
-      const shift = before !== stage
-        ? h('div', `shift ${r.total > r.total - c.delta ? 'up' : 'down'}`, `${before.label} → ${stage.label} ${c.delta > 0 ? '▲' : '▼'}`)
-        : null;
-      const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
-      if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
-      const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
-      return h('div', `row ${c ? 'changed' : ''}`,
-        h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more),
-        shift,
-        bar,
-        c ? evidenceButton(c.evidence) : null,
-        c && c.reason ? h('div', 'why', c.reason) : null,
-        c && !c.verified ? h('div', 'warn', `⚠ ${c.problem} — 합계에 넣지 않음`) : null,
-        isOpen ? historyList(r) : null,
-      );
+    // 인물이 많은 플롯(9명)에서 패널이 화면을 넘지 않도록:
+    // 이번 장면에 나오지 않았고 합계도 0인 인물은 "그 외 N명"으로 접는다
+    const main = m.board.filter((r) => r.last || r.total !== 0);
+    const rest = m.board.filter((r) => !(r.last || r.total !== 0));
+    const restToggle = rest.length ? h('button', 'others', showRest ? '그 외 접기' : `그 외 ${rest.length}명 · 변화 없음 (${rest.map((r) => r.name).join(', ')})`) : null;
+    if (restToggle) restToggle.onclick = () => { showRest = !showRest; draw(lastModel); };
+    $('board').replaceChildren(...main.map(row), restToggle, ...(showRest ? rest.map(row) : []));
+  }
+
+  // 캐릭터 한 줄: 이름·단계·이번 변화·합계, 단계 변화, 막대, 근거, 이유, 기록
+  function row(r) {
+    const pct = Math.min(50, Math.abs(r.total) * 5); // 합계 ±10 이면 막대 끝
+    const bar = h('div', 'bar', Object.assign(document.createElement('i'), {
+      style: `left:${r.total >= 0 ? 50 : 50 - pct}%;width:${pct}%;background:${r.total >= 0 ? '#4ade80' : '#f87171'}`,
     }));
+    const c = r.last;
+    const isOpen = opened.has(r.name);
+    // 이번 장면 때문에 단계가 바뀌었으면 "보통 → 관심"을 보여준다 (합계에 들어간 변화만)
+    const stage = stageOf(r.total);
+    const before = c && c.verified ? stageOf(r.total - c.delta) : stage;
+    const shift = before !== stage
+      ? h('div', `shift ${r.total > r.total - c.delta ? 'up' : 'down'}`, `${before.label} → ${stage.label} ${c.delta > 0 ? '▲' : '▼'}`)
+      : null;
+    const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
+    if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
+    const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
+    return h('div', `row ${c ? 'changed' : ''}`,
+      h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more),
+      shift,
+      bar,
+      c ? evidenceButton(c.evidence) : null,
+      c && c.reason ? h('div', 'why', c.reason) : null,
+      c && !c.verified ? h('div', 'warn', `⚠ ${c.problem} — 합계에 넣지 않음`) : null,
+      isOpen ? historyList(r) : null,
+    );
   }
 
   // 근거 문장을 누르면 프레임에 "그 자리로 이동"을 요청한다. 결과는 jump-result 로 돌아온다.
