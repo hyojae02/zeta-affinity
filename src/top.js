@@ -94,6 +94,10 @@
       .ev{display:block;width:100%;flex:none;margin-top:4px;padding:0;background:none;border:0;border-radius:0;
           color:#c4b5fd;font:inherit;font-style:italic;text-align:left;cursor:pointer}
       .ev:hover{background:none;text-decoration:underline}
+      .stage{flex:none;padding:0 7px;border-radius:8px;font-size:11px;font-weight:600}
+      .s-hostile{background:#7f1d1d;color:#fecaca}.s-wary{background:#7c2d12;color:#fed7aa}.s-neutral{background:#3f3f46;color:#d4d4d8}
+      .s-interest{background:#14532d;color:#bbf7d0}.s-like{background:#166534;color:#dcfce7}.s-special{background:#831843;color:#fbcfe8}
+      .shift{margin-top:4px;font-weight:600}
       .more{flex:none;width:auto;padding:0 6px;border-radius:6px;background:none;border:1px solid #3f3f46;color:#a1a1aa;font-size:10px}
       .hist{margin-top:6px;padding-top:6px;border-top:1px solid #3f3f46}
       .hi{margin-top:4px;color:#a1a1aa}
@@ -181,6 +185,18 @@
   const STATUS = { idle: '대기', busy: '답변 생성 중', analyzing: '분석 중', error: '오류' };
   const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
 
+  // 합계를 관계 단계로 바꾼다. 숫자는 AI 추정이라 +3과 +4의 차이는 의미가 작다 → 구간으로 묶어 보여준다.
+  // 구간은 막대 끝(±10)에 맞춰 임의로 정한 기준이다 (설계 문서 16장).
+  const STAGES = [
+    { max: -6, label: '적대', cls: 's-hostile' },
+    { max: -2, label: '경계', cls: 's-wary' },
+    { max: 1, label: '보통', cls: 's-neutral' },
+    { max: 4, label: '관심', cls: 's-interest' },
+    { max: 7, label: '호감', cls: 's-like' },
+    { max: Infinity, label: '특별한 사이', cls: 's-special' },
+  ];
+  const stageOf = (total) => STAGES.find((st) => total <= st.max);
+
   // 기록을 펼친 캐릭터 (패널은 화면이 바뀔 때마다 다시 그려지므로 따로 기억한다)
   const opened = new Set();
   let lastModel = null;
@@ -191,7 +207,7 @@
       const d = x.delta > 0 ? `▲${x.delta}` : x.delta < 0 ? `▼${-x.delta}` : '변화 없음';
       return h('div', `hi ${x.verified ? '' : 'off'}`,
         h('div', 'meta', h('span', `d ${x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : ''}`, d),
-          ` · 장면 ${x.scene} · 합계 ${sign(x.total)}`, x.verified ? '' : ' · 근거 확인 안 됨(합계 제외)'),
+          ` · 장면 ${x.scene} · 합계 ${sign(x.total)} (${stageOf(x.total).label})`, x.verified ? '' : ' · 근거 확인 안 됨(합계 제외)'),
         x.evidence ? h('div', 'q', `“${x.evidence}”`) : null,
         x.reason ? h('div', null, x.reason) : null,
       );
@@ -223,11 +239,18 @@
       }));
       const c = r.last;
       const isOpen = opened.has(r.name);
+      // 이번 장면 때문에 단계가 바뀌었으면 "보통 → 관심"을 보여준다 (합계에 들어간 변화만)
+      const stage = stageOf(r.total);
+      const before = c && c.verified ? stageOf(r.total - c.delta) : stage;
+      const shift = before !== stage
+        ? h('div', `shift ${r.total > r.total - c.delta ? 'up' : 'down'}`, `${before.label} → ${stage.label} ${c.delta > 0 ? '▲' : '▼'}`)
+        : null;
       const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
       if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
       const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
       return h('div', `row ${c ? 'changed' : ''}`,
-        h('div', 'top', h('span', 'name', r.name), delta, h('span', 'total', `합계 ${sign(r.total)}`), more),
+        h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more),
+        shift,
         bar,
         c ? evidenceButton(c.evidence) : null,
         c && c.reason ? h('div', 'why', c.reason) : null,
