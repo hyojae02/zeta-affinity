@@ -81,6 +81,7 @@
       .min{flex:none;width:22px;padding:0;border-radius:6px;font-size:13px;line-height:18px}
       .p.mini{width:auto}
       .p.mini > :not(.head){display:none}
+      .hiddenrow{opacity:.6}
       .others{display:block;width:100%;margin-top:8px;padding:6px 8px;text-align:left;color:#a1a1aa;background:#1c1c22;border-style:dashed}
       .title{font-weight:700;font-size:14px;color:#c4b5fd}
       .st{font-size:11px;padding:1px 8px;border-radius:8px;background:#27272a;color:#a1a1aa}
@@ -218,6 +219,26 @@
   // 기록을 펼친 캐릭터 (패널은 화면이 바뀔 때마다 다시 그려지므로 따로 기억한다)
   const opened = new Set();
   let showRest = false; // "그 외 N명"을 펼쳤는지
+  let showHidden = false; // "숨긴 인물 N명"을 펼쳤는지
+
+  // 숨긴 인물: 사용자가 보고 싶지 않은 인물을 고른다 (성별 같은 기준을 확장 프로그램이 정하지 않는다).
+  // 같은 플롯이면 다른 대화방에서도 유지되도록 플롯 단위로 저장한다. 플롯을 모르면 대화방 단위.
+  // 분석은 숨긴 인물도 계속한다 → 다시 보이게 하면 그동안의 기록이 그대로 있다.
+  let hidden = new Set();
+  let hiddenKey = '';
+  const currentHiddenKey = () => (plot.status === 'ok' ? `hidden:plot:${plot.id}` : `hidden:room:${roomIdFromUrl()}`);
+  async function syncHidden() {
+    const key = currentHiddenKey();
+    if (key === hiddenKey) return false;
+    hiddenKey = key;
+    hidden = new Set((await chrome.storage.local.get(key))[key] || []);
+    return true;
+  }
+  function setHidden(name, on) {
+    on ? hidden.add(name) : hidden.delete(name);
+    if (alive()) chrome.storage.local.set({ [hiddenKey]: [...hidden] });
+    draw(lastModel);
+  }
   let lastModel = null;
 
   // 캐릭터 한 명의 장면별 기록: 최근 장면부터, 각 줄에 변화·그때의 합계·근거·이유
@@ -235,6 +256,7 @@
 
   function draw(m) {
     lastModel = m;
+    if (currentHiddenKey() !== hiddenKey) { syncHidden().then((changed) => changed && draw(lastModel)).catch(() => {}); }
     $('st').className = `st ${m.status}`;
     $('st').textContent = STATUS[m.status] || m.status;
     $('err').replaceChildren(m.errorText ? h('div', 'err', m.errorText) : '');
@@ -253,11 +275,16 @@
     }
     // 인물이 많은 플롯(9명)에서 패널이 화면을 넘지 않도록:
     // 이번 장면에 나오지 않았고 합계도 0인 인물은 "그 외 N명"으로 접는다
-    const main = m.board.filter((r) => r.last || r.total !== 0);
-    const rest = m.board.filter((r) => !(r.last || r.total !== 0));
+    const shown = m.board.filter((r) => !hidden.has(r.name));
+    const hid = m.board.filter((r) => hidden.has(r.name));
+    const main = shown.filter((r) => r.last || r.total !== 0);
+    const rest = shown.filter((r) => !(r.last || r.total !== 0));
     const restToggle = rest.length ? h('button', 'others', showRest ? '그 외 접기' : `그 외 ${rest.length}명 · 변화 없음 (${rest.map((r) => r.name).join(', ')})`) : null;
     if (restToggle) restToggle.onclick = () => { showRest = !showRest; draw(lastModel); };
-    $('board').replaceChildren(...main.map(row), restToggle, ...(showRest ? rest.map(row) : []));
+    const hidToggle = hid.length ? h('button', 'others', showHidden ? '숨긴 인물 접기' : `숨긴 인물 ${hid.length}명 (${hid.map((r) => r.name).join(', ')})`) : null;
+    if (hidToggle) hidToggle.onclick = () => { showHidden = !showHidden; draw(lastModel); };
+    $('board').replaceChildren(...main.map(row), restToggle, ...(showRest ? rest.map(row) : []),
+      hidToggle, ...(showHidden ? hid.map(row) : []));
   }
 
   // 캐릭터 한 줄: 이름·단계·이번 변화·합계, 단계 변화, 막대, 근거, 이유, 기록
@@ -276,9 +303,13 @@
       : null;
     const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
     if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
+    const isHidden = hidden.has(r.name);
+    const hide = h('button', 'more', isHidden ? '보이기' : '숨기기');
+    hide.title = isHidden ? '이 인물을 다시 패널에 보이기' : '이 인물을 패널에서 숨기기 (분석은 계속함)';
+    hide.onclick = () => setHidden(r.name, !isHidden);
     const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
-    return h('div', `row ${c ? 'changed' : ''}`,
-      h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more),
+    return h('div', `row ${c ? 'changed' : ''} ${isHidden ? 'hiddenrow' : ''}`,
+      h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more, hide),
       shift,
       bar,
       c ? evidenceButton(c.evidence) : null,
