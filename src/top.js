@@ -86,14 +86,16 @@
       .title{font-weight:700;font-size:14px;color:#c4b5fd}
       .st{font-size:11px;padding:1px 8px;border-radius:8px;background:#27272a;color:#a1a1aa}
       .st.busy{background:#78350f;color:#fde68a}.st.analyzing{background:#4c1d95;color:#ddd6fe}.st.error{background:#7f1d1d;color:#fecaca}
-      .note{margin-top:6px;color:#71717a;font-size:11px}
       .err{margin-top:8px;padding:8px;border-radius:8px;background:#450a0a;color:#fecaca}
       .scene{margin-top:10px;color:#a1a1aa}
       .row{margin-top:8px;padding:8px;border-radius:10px;background:#202027}
       .row.changed{background:#26213a}
       .top{display:flex;align-items:center;gap:6px}
       .name{font-weight:700;flex:1}
-      .total{font-variant-numeric:tabular-nums;color:#d4d4d8}
+      .total{font-variant-numeric:tabular-nums;color:#71717a;font-size:11px}
+      .x{flex:none;width:18px;height:18px;padding:0;border:0;border-radius:5px;background:none;color:#71717a;opacity:.6;font-size:11px;line-height:18px}
+      .x:hover{opacity:1;color:#e5e7eb;background:#3f3f46}
+      .info{flex:none;color:#71717a;cursor:help;font-size:12px}
       .bar{height:4px;margin-top:5px;border-radius:2px;background:#3f3f46;position:relative;overflow:hidden}
       .bar i{position:absolute;top:0;bottom:0}
       .d{font-weight:700}.up{color:#4ade80}.down{color:#f87171}
@@ -117,6 +119,8 @@
       .empty{margin-top:10px;color:#71717a}
       .plot{margin-top:8px;padding:6px 8px;border-radius:8px;background:#202027;color:#a1a1aa}
       .plot b{color:#e5e7eb;font-weight:600}
+      .plot.ok{display:flex;align-items:center;padding:4px 8px;font-size:11px}
+      .plot.ok .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .plot .in{display:flex;gap:4px;margin-top:4px}
       .plot input{flex:1;min-width:0;background:#17171c;color:#e5e7eb;border:1px solid #3f3f46;border-radius:6px;padding:3px 6px;font-size:11px}
       .plot button{flex:0 0 auto;padding:3px 8px}
@@ -126,8 +130,7 @@
       button:hover{background:#3f3f46} button:disabled{opacity:.4;cursor:default}
     </style>
     <div class="p">
-      <div class="head"><span class="title">호감도</span><span class="st" id="st"></span><button id="min" class="min" title="패널 접기">–</button></div>
-      <div class="note">AI가 장면을 읽고 추정한 값입니다. 근거 문장과 함께 보세요.</div>
+      <div class="head"><span class="title">호감도</span><span class="info" title="AI가 장면을 읽고 추정한 값입니다. 근거 문장과 함께 보세요.">ⓘ</span><span class="st" id="st"></span><button id="min" class="min" title="패널 접기">–</button></div>
       <div id="plot" class="plot"></div>
       <div id="err"></div>
       <div class="scene" id="scene"></div>
@@ -174,10 +177,15 @@
   // ---------- 플롯 표시 ----------
   function drawPlot() {
     const box = $('plot');
+    box.className = 'plot';
     if (plot.status === 'ok') {
       const change = h('button', 'link', '변경');
       change.onclick = () => { plot = { status: 'missing' }; drawPlot(); };
-      box.replaceChildren('플롯 소개 반영: ', h('b', null, plot.name), ` · 인물 ${plot.count}명`, change);
+      // 찾은 뒤에는 한 줄로 줄인다 (긴 플롯 이름은 … 로 자르고 전체는 툴팁으로)
+      const pn = h('span', 'pn', '플롯 반영: ', h('b', null, plot.name), ` · 인물 ${plot.count}명`);
+      pn.title = `플롯 소개 반영: ${plot.name} · 인물 ${plot.count}명`;
+      box.className = 'plot ok';
+      box.replaceChildren(pn, change);
       return;
     }
     if (plot.status === 'searching' || plot.status === 'idle' || plot.status === 'loading') {
@@ -241,6 +249,16 @@
   }
   let lastModel = null;
 
+  // 단계가 오른 순간 배지를 한 번 반짝인다. 패널은 자주 다시 그려지므로 같은 변화는 한 번만.
+  // element.animate 는 속성을 바꾸지 않아서 대화창 쪽 감시(MutationObserver)와도 무관하다.
+  const celebrated = new Set();
+  let toCelebrate = [];
+  const celebrate = (el) => el.animate([
+    { transform: 'scale(1)', boxShadow: '0 0 0 0 rgba(196,181,253,0)' },
+    { transform: 'scale(1.25)', boxShadow: '0 0 0 4px rgba(196,181,253,.55)', offset: 0.35 },
+    { transform: 'scale(1)', boxShadow: '0 0 0 0 rgba(196,181,253,0)' },
+  ], { duration: 900, delay: 150, easing: 'ease-out' });
+
   // 캐릭터 한 명의 장면별 기록: 최근 장면부터, 각 줄에 변화·그때의 합계·근거·이유
   function historyList(r) {
     return h('div', 'hist', ...r.history.slice().reverse().map((x) => {
@@ -283,8 +301,11 @@
     if (restToggle) restToggle.onclick = () => { showRest = !showRest; draw(lastModel); };
     const hidToggle = hid.length ? h('button', 'others', showHidden ? '숨긴 인물 접기' : `숨긴 인물 ${hid.length}명 (${hid.map((r) => r.name).join(', ')})`) : null;
     if (hidToggle) hidToggle.onclick = () => { showHidden = !showHidden; draw(lastModel); };
-    $('board').replaceChildren(...main.map(row), restToggle, ...(showRest ? rest.map(row) : []),
-      hidToggle, ...(showHidden ? hid.map(row) : []));
+    toCelebrate = [];
+    // replaceChildren 은 null 을 "null" 글자로 넣으므로 빈 토글은 걸러 낸다
+    $('board').replaceChildren(...[...main.map(row), restToggle, ...(showRest ? rest.map(row) : []),
+      hidToggle, ...(showHidden ? hid.map(row) : [])].filter(Boolean));
+    toCelebrate.forEach(celebrate);
   }
 
   // 캐릭터 한 줄: 이름·단계·이번 변화·합계, 단계 변화, 막대, 근거, 이유, 기록
@@ -301,15 +322,19 @@
     const shift = before !== stage
       ? h('div', `shift ${r.total > r.total - c.delta ? 'up' : 'down'}`, `${before.label} → ${stage.label} ${c.delta > 0 ? '▲' : '▼'}`)
       : null;
+    const badge = h('span', `stage ${stage.cls}`, stage.label);
+    const upKey = `${r.name}|${r.history?.length}|${stage.label}`;
+    if (shift && c.delta > 0 && !celebrated.has(upKey)) { celebrated.add(upKey); toCelebrate.push(badge); }
     const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
     if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
     const isHidden = hidden.has(r.name);
-    const hide = h('button', 'more', isHidden ? '보이기' : '숨기기');
+    // 숨기기는 카드 오른쪽 끝의 작은 ✕ (자리를 덜 차지하게). 되돌리는 "보이기"는 글자로 분명하게.
+    const hide = h('button', isHidden ? 'more' : 'x', isHidden ? '보이기' : '✕');
     hide.title = isHidden ? '이 인물을 다시 패널에 보이기' : '이 인물을 패널에서 숨기기 (분석은 계속함)';
     hide.onclick = () => setHidden(r.name, !isHidden);
     const delta = c ? h('span', `d ${c.delta > 0 ? 'up' : c.delta < 0 ? 'down' : ''}`, c.delta > 0 ? `▲${c.delta}` : c.delta < 0 ? `▼${-c.delta}` : '–') : null;
     return h('div', `row ${c ? 'changed' : ''} ${isHidden ? 'hiddenrow' : ''}`,
-      h('div', 'top', h('span', 'name', r.name), h('span', `stage ${stage.cls}`, stage.label), delta, h('span', 'total', sign(r.total)), more, hide),
+      h('div', 'top', h('span', 'name', r.name), badge, delta, h('span', 'total', sign(r.total)), more, hide),
       shift,
       bar,
       c ? evidenceButton(c.evidence) : null,
