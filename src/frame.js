@@ -196,13 +196,59 @@
   // ---------- 근거 문장으로 이동 ----------
   // 패널에서 근거 문장을 누르면 대화창의 그 자리로 스크롤하고 잠깐 강조한다.
   // 근거 검증과 같은 norm 으로 비교한다 (공백·따옴표·말줄임 차이 무시).
-  // element.animate 는 요소의 속성을 바꾸지 않아서 제타 DOM 을 건드리지 않고, 화면 감시(MutationObserver)도 반응하지 않는다.
+  // 강조는 근거 구절의 글자 범위만 칠한다 (CSS Custom Highlight API).
+  // 글자를 <mark> 로 감싸지 않으므로 제타 DOM 은 그대로이고, 화면 감시(MutationObserver)도 반응하지 않는다.
+  // 범위를 못 찾거나 이 API 가 없으면 예전처럼 요소 전체를 element.animate 로 잠깐 빛낸다.
+  const SKIP = /[\s"'“”‘’.…,!?~*]/; // norm 이 지우는 글자와 같게
+  const HL = 'zeta-affinity-jump';
+  let hlTimer = 0;
+
+  // el 안의 글자 중 norm(target) 과 같은 구간을 Range 로 돌려준다
+  function rangeOf(el, target) {
+    const pos = []; // 정규화된 글자 하나하나가 어느 텍스트 노드의 몇 번째 글자인지
+    let flat = '';
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n.textContent;
+      for (let i = 0; i < t.length; i++) {
+        if (SKIP.test(t[i])) continue;
+        flat += t[i];
+        pos.push([n, i]);
+      }
+    }
+    const at = flat.indexOf(target);
+    if (at < 0) return null;
+    const [sn, so] = pos[at];
+    const [en, eo] = pos[at + target.length - 1];
+    const r = document.createRange();
+    r.setStart(sn, so);
+    r.setEnd(en, eo + 1);
+    return r;
+  }
+
+  function highlightRange(range) {
+    if (!window.CSS?.highlights || typeof Highlight !== 'function') return false;
+    if (!document.getElementById(HL)) {
+      // 강조 색을 정하는 스타일 한 줄. 감시 대상(body)이 아닌 head 에 넣는다
+      const st = document.createElement('style');
+      st.id = HL;
+      st.textContent = `::highlight(${HL}){background-color:rgba(167,139,250,.55);color:inherit}`;
+      document.head.appendChild(st);
+    }
+    clearTimeout(hlTimer);
+    CSS.highlights.set(HL, new Highlight(range));
+    hlTimer = setTimeout(() => CSS.highlights.delete(HL), 2500);
+    return true;
+  }
+
   function jumpTo(text) {
     const target = norm(text);
     if (target.length < 2) return false;
     const el = ZetaReader.locate((node) => norm(node.innerText).includes(target));
     if (!el) return false;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const range = rangeOf(el, target);
+    if (range && highlightRange(range)) return true;
     el.animate(
       [{ backgroundColor: 'rgba(167,139,250,.5)', boxShadow: '0 0 0 3px rgba(167,139,250,.5)' },
        { backgroundColor: 'rgba(167,139,250,0)', boxShadow: '0 0 0 3px rgba(167,139,250,0)' }],
