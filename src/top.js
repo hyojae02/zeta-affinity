@@ -14,7 +14,7 @@
   // ---------- 플롯 소개 찾기 ----------
   // 대화방 주소에는 플롯 ID가 없다. 대신 제타 페이지가 스스로 부르는 요청
   // (api.zeta-ai.io/v1/plots/<플롯ID>/rooms/<방ID>/...) 주소에 들어 있어서 거기서 찾는다.
-  // 찾지 못하면 사용자가 플롯 프로필 주소를 붙여넣을 수 있다.
+  // 찾지 못하면 플롯 소개 없이 장면 글만으로 분석한다.
   let plot = { status: 'idle' }; // idle | searching | ok | missing | error
   const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 
@@ -121,12 +121,6 @@
       .plot b{color:#e5e7eb;font-weight:600}
       .plot.ok{display:flex;align-items:center;padding:4px 8px;font-size:11px}
       .plot.ok .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .plot .bad{margin-top:4px;color:#fca5a5}
-      .plot .bad:empty{display:none}
-      .plot .in{display:flex;gap:4px;margin-top:4px}
-      .plot input{flex:1;min-width:0;background:#17171c;color:#e5e7eb;border:1px solid #3f3f46;border-radius:6px;padding:3px 6px;font-size:11px}
-      .plot button{flex:0 0 auto;padding:3px 8px}
-      .link{background:none;border:0;color:#a78bfa;padding:0 0 0 4px;cursor:pointer;font-size:11px}
       .btns{display:flex;gap:6px;margin-top:12px}
       button{flex:1;background:#27272a;color:#e5e7eb;border:1px solid #3f3f46;border-radius:8px;padding:5px 0;font-size:11px;cursor:pointer}
       button:hover{background:#3f3f46} button:disabled{opacity:.4;cursor:default}
@@ -177,53 +171,25 @@
   };
 
   // ---------- 플롯 표시 ----------
-  let plotOpen = false; // 인물 설정 직접 넣기 상자를 펼쳤는지
   function drawPlot() {
     const box = $('plot');
-    box.className = 'plot';
+    box.className = 'plot ok';
     if (plot.status === 'ok') {
-      const change = h('button', 'link', '변경');
-      change.onclick = () => { plot = { status: 'missing' }; plotOpen = true; drawPlot(); };
-      // 찾은 뒤에는 한 줄로 줄인다 (긴 플롯 이름은 … 로 자르고 전체는 툴팁으로)
+      // 한 줄로 (긴 플롯 이름은 … 로 자르고 전체는 툴팁으로)
       const pn = h('span', 'pn', '플롯 반영: ', h('b', null, plot.name), ` · 인물 ${plot.count}명`);
       pn.title = `플롯 소개 반영: ${plot.name} · 인물 ${plot.count}명`;
-      box.className = 'plot ok';
-      box.replaceChildren(pn, change);
+      box.replaceChildren(pn);
       return;
     }
     if (plot.status === 'searching' || plot.status === 'idle' || plot.status === 'loading') {
-      box.replaceChildren('플롯 소개를 찾는 중…');
+      box.replaceChildren(h('span', 'pn', '플롯 소개를 찾는 중…'));
       return;
     }
-    // missing / error: 플롯 프로필 주소를 직접 넣는다 (선택).
-    // 자동 찾기는 대부분 성공하고 입력은 선택이라, 평소에는 한 줄로 접어 둔다.
-    if (!plotOpen) {
-      const add = h('button', 'link', '추가하기');
-      add.onclick = () => { plotOpen = true; drawPlot(); };
-      box.className = 'plot ok';
-      box.replaceChildren(h('span', 'pn', plot.status === 'error' ? '인물 설정을 불러오지 못해 장면 글만으로 분석 중' : '인물 설정 없이 장면 글만으로 분석 중'), add);
-      return;
-    }
-    // "플롯 ID"는 내부 개념이라 화면에는 쓰지 않는다. 사용자는 주소만 붙여넣으면 된다.
-    const input = h('input');
-    input.placeholder = '예: zeta-ai.io/ko/plots/…/profile';
-    const ok = h('button', null, '불러오기');
-    const bad = h('div', 'bad');
-    ok.onclick = () => {
-      const id = (input.value.match(UUID) || [])[0];
-      if (id) usePlot(roomIdFromUrl(), id);
-      else bad.textContent = '제타 플롯 프로필 페이지의 주소를 붙여넣어 주세요.';
-    };
-    const close = h('button', 'link', '접기');
-    close.onclick = () => { plotOpen = false; drawPlot(); };
-    // 인물 설정은 화면에 보여 주는 게 아니라 AI 판단에만 쓰인다 → 누가 참고하는지 분명히 적는다
-    box.replaceChildren(
-      plot.status === 'error' ? `인물 설정을 불러오지 못해서 (${plot.error}) 장면 글만 보고 분석 중이에요.` : '인물 설정을 못 찾아서 장면 글만 보고 분석 중이에요.',
-      ' 플롯 프로필 주소를 넣으면 AI가 인물 설정(누가 누구를 좋아하는지 등)까지 읽고 판단해요. (선택)',
-      close,
-      h('div', 'in', input, ok),
-      bad,
-    );
+    // missing / error: 장면 글만으로 분석한다. 직접 주소를 넣는 칸은 두지 않는다
+    // (대화방 안에 플롯 소개 페이지 링크가 없어 사용자가 주소를 구하기 어렵고, 탭을 새로 열면 대부분 다시 찾는다 — 설계 문서 20장)
+    const pn = h('span', 'pn', '인물 설정 없이 분석 중 · 탭을 새로 열면 다시 찾아요');
+    if (plot.status === 'error') pn.title = `플롯 소개를 불러오지 못함: ${plot.error}`;
+    box.replaceChildren(pn);
   }
 
   // ---------- 그리기 ----------
@@ -414,7 +380,6 @@
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       plot = { status: 'idle' };
-      plotOpen = false;
       searchTries = 0;
       sendRoom();
     }
