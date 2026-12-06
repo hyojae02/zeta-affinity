@@ -121,6 +121,8 @@
       .plot b{color:#e5e7eb;font-weight:600}
       .plot.ok{display:flex;align-items:center;padding:4px 8px;font-size:11px}
       .plot.ok .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .plot .bad{margin-top:4px;color:#fca5a5}
+      .plot .bad:empty{display:none}
       .plot .in{display:flex;gap:4px;margin-top:4px}
       .plot input{flex:1;min-width:0;background:#17171c;color:#e5e7eb;border:1px solid #3f3f46;border-radius:6px;padding:3px 6px;font-size:11px}
       .plot button{flex:0 0 auto;padding:3px 8px}
@@ -192,19 +194,22 @@
       box.replaceChildren('플롯 소개를 찾는 중…');
       return;
     }
-    // missing / error: 플롯 프로필 주소(또는 ID)를 직접 넣는다
+    // missing / error: 플롯 프로필 주소를 직접 넣는다 (선택).
+    // "플롯 ID"는 내부 개념이라 화면에는 쓰지 않는다. 사용자는 주소만 붙여넣으면 된다.
     const input = h('input');
-    input.placeholder = 'zeta-ai.io/ko/plots/…/profile 주소';
+    input.placeholder = '예: zeta-ai.io/ko/plots/…/profile';
     const ok = h('button', null, '불러오기');
+    const bad = h('div', 'bad');
     ok.onclick = () => {
       const id = (input.value.match(UUID) || [])[0];
       if (id) usePlot(roomIdFromUrl(), id);
-      else input.value = '', input.placeholder = '주소에서 플롯 ID를 찾지 못했어요';
+      else bad.textContent = '제타 플롯 프로필 페이지의 주소를 붙여넣어 주세요.';
     };
     box.replaceChildren(
-      plot.status === 'error' ? `플롯 소개를 불러오지 못했어요 (${plot.error}).` : '플롯 소개를 자동으로 찾지 못했어요.',
-      ' 플롯 프로필 주소를 넣으면 인물 관계를 참고해 더 정확히 분석해요.',
+      plot.status === 'error' ? `인물 설정을 불러오지 못했어요 (${plot.error}).` : '인물 설정을 자동으로 찾지 못했어요.',
+      ' 호감도 분석은 그대로 되고, 플롯 프로필 주소를 넣으면 인물 관계까지 참고해요. (선택)',
       h('div', 'in', input, ok),
+      bad,
     );
   }
 

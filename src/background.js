@@ -74,7 +74,7 @@ async function listModels() {
 // 플롯 소개(인물 설정)를 불러온다. 플롯 프로필 페이지가 쓰는 공개 API이며 로그인 정보 없이 응답한다.
 // 공식 문서가 있는 API가 아니므로 형식이 바뀔 수 있다 → 필요한 필드만 골라 저장한다.
 async function loadPlot(plotId) {
-  if (!/^[0-9a-f-]{36}$/.test(plotId)) throw new Error('플롯 ID 형식이 아님');
+  if (!/^[0-9a-f-]{36}$/.test(plotId)) throw new Error('플롯 주소 형식이 아님');
   const res = await fetch(`https://api.zeta-ai.io/v1/plots/${plotId}`, { credentials: 'omit' });
   if (!res.ok) throw new Error(`플롯 정보를 불러오지 못함 (${res.status})`);
   const j = await res.json();
