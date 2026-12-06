@@ -177,12 +177,13 @@
   };
 
   // ---------- 플롯 표시 ----------
+  let plotOpen = false; // 인물 설정 직접 넣기 상자를 펼쳤는지
   function drawPlot() {
     const box = $('plot');
     box.className = 'plot';
     if (plot.status === 'ok') {
       const change = h('button', 'link', '변경');
-      change.onclick = () => { plot = { status: 'missing' }; drawPlot(); };
+      change.onclick = () => { plot = { status: 'missing' }; plotOpen = true; drawPlot(); };
       // 찾은 뒤에는 한 줄로 줄인다 (긴 플롯 이름은 … 로 자르고 전체는 툴팁으로)
       const pn = h('span', 'pn', '플롯 반영: ', h('b', null, plot.name), ` · 인물 ${plot.count}명`);
       pn.title = `플롯 소개 반영: ${plot.name} · 인물 ${plot.count}명`;
@@ -195,6 +196,14 @@
       return;
     }
     // missing / error: 플롯 프로필 주소를 직접 넣는다 (선택).
+    // 자동 찾기는 대부분 성공하고 입력은 선택이라, 평소에는 한 줄로 접어 둔다.
+    if (!plotOpen) {
+      const add = h('button', 'link', '추가하기');
+      add.onclick = () => { plotOpen = true; drawPlot(); };
+      box.className = 'plot ok';
+      box.replaceChildren(h('span', 'pn', plot.status === 'error' ? '인물 설정을 불러오지 못해 장면 글만으로 분석 중' : '인물 설정 없이 장면 글만으로 분석 중'), add);
+      return;
+    }
     // "플롯 ID"는 내부 개념이라 화면에는 쓰지 않는다. 사용자는 주소만 붙여넣으면 된다.
     const input = h('input');
     input.placeholder = '예: zeta-ai.io/ko/plots/…/profile';
@@ -205,9 +214,13 @@
       if (id) usePlot(roomIdFromUrl(), id);
       else bad.textContent = '제타 플롯 프로필 페이지의 주소를 붙여넣어 주세요.';
     };
+    const close = h('button', 'link', '접기');
+    close.onclick = () => { plotOpen = false; drawPlot(); };
+    // 인물 설정은 화면에 보여 주는 게 아니라 AI 판단에만 쓰인다 → 누가 참고하는지 분명히 적는다
     box.replaceChildren(
-      plot.status === 'error' ? `인물 설정을 불러오지 못했어요 (${plot.error}).` : '인물 설정을 자동으로 찾지 못했어요.',
-      ' 호감도 분석은 그대로 되고, 플롯 프로필 주소를 넣으면 인물 관계까지 참고해요. (선택)',
+      plot.status === 'error' ? `인물 설정을 불러오지 못해서 (${plot.error}) 장면 글만 보고 분석 중이에요.` : '인물 설정을 못 찾아서 장면 글만 보고 분석 중이에요.',
+      ' 플롯 프로필 주소를 넣으면 AI가 인물 설정(누가 누구를 좋아하는지 등)까지 읽고 판단해요. (선택)',
+      close,
       h('div', 'in', input, ok),
       bad,
     );
@@ -401,6 +414,7 @@
     if (location.pathname !== lastPath) {
       lastPath = location.pathname;
       plot = { status: 'idle' };
+      plotOpen = false;
       searchTries = 0;
       sendRoom();
     }
