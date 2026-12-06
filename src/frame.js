@@ -220,9 +220,13 @@
     if (at < 0) return null;
     const [sn, so] = pos[at];
     const [en, eo] = pos[at + target.length - 1];
+    // 비교할 때 문장부호를 빼서 범위가 마지막 글자에서 끝난다 → 바로 뒤에 붙은 문장부호(? ! . … ~ 등)까지 넣는다.
+    // 공백은 넣지 않는다 (다음 문장까지 칠해지지 않게)
+    let end = eo + 1;
+    while (end < en.textContent.length && /["'“”‘’.…,!?~*]/.test(en.textContent[end])) end++;
     const r = document.createRange();
     r.setStart(sn, so);
-    r.setEnd(en, eo + 1);
+    r.setEnd(en, end);
     return r;
   }
 
