@@ -112,6 +112,7 @@
       .hi .meta{color:#71717a;font-size:11px}
       .hi .q{color:#d4d4d8;font-style:italic}
       .hi.off{opacity:.55}
+      .more.older{display:block;margin-top:8px}
       .toast{margin-top:8px;padding:6px 8px;border-radius:8px;background:#422006;color:#fde68a}
       .toast:empty{display:none}
       .why{color:#a1a1aa}
@@ -244,8 +245,19 @@
   ], { duration: 900, delay: 150, easing: 'ease-out' });
 
   // 캐릭터 한 명의 장면별 기록: 최근 장면부터, 각 줄에 변화·그때의 합계·근거·이유
+  // 긴 대화에서는 기록 하나만 펼쳐도 패널이 몇 화면 길이가 된다 (합성 데이터 50장면 → 약 4,500px, 설계 문서 12장)
+  // → 최근 HIST_PAGE 장면만 먼저 보여주고, 나머지는 버튼으로 펼친다.
+  const HIST_PAGE = 10;
+  const histAll = new Set(); // 이전 기록까지 모두 펼친 캐릭터
   function historyList(r) {
-    return h('div', 'hist', ...r.history.slice().reverse().map((x) => {
+    const all = r.history.slice().reverse();
+    const shown = histAll.has(r.name) ? all : all.slice(0, HIST_PAGE);
+    let rest = null;
+    if (shown.length < all.length) {
+      rest = h('button', 'more older', `이전 기록 ${all.length - shown.length}개 더 보기`);
+      rest.onclick = () => { histAll.add(r.name); draw(lastModel); };
+    }
+    return h('div', 'hist', ...shown.map((x) => {
       const d = x.delta > 0 ? `▲${x.delta}` : x.delta < 0 ? `▼${-x.delta}` : '변화 없음';
       return h('div', `hi ${x.verified ? '' : 'off'}`,
         h('div', 'meta', h('span', `d ${x.delta > 0 ? 'up' : x.delta < 0 ? 'down' : ''}`, d),
@@ -253,7 +265,7 @@
         x.evidence ? h('div', 'q', `“${x.evidence}”`) : null,
         x.reason ? h('div', null, x.reason) : null,
       );
-    }));
+    }), rest);
   }
 
   function draw(m) {
@@ -310,7 +322,7 @@
     const upKey = `${r.name}|${r.history?.length}|${stage.label}`;
     if (shift && c.delta > 0 && !celebrated.has(upKey)) { celebrated.add(upKey); toCelebrate.push(badge); }
     const more = r.history?.length ? h('button', 'more', isOpen ? '접기' : `기록 ${r.history.length}`) : null;
-    if (more) more.onclick = () => { isOpen ? opened.delete(r.name) : opened.add(r.name); draw(lastModel); };
+    if (more) more.onclick = () => { isOpen ? (opened.delete(r.name), histAll.delete(r.name)) : opened.add(r.name); draw(lastModel); };
     const isHidden = hidden.has(r.name);
     // 숨기기는 카드 오른쪽 끝의 작은 ✕ (자리를 덜 차지하게). 되돌리는 "보이기"는 글자로 분명하게.
     const hide = h('button', isHidden ? 'more' : 'x', isHidden ? '보이기' : '✕');
